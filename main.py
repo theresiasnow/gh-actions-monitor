@@ -941,6 +941,9 @@ def project_title(group: ProjectRuns) -> Text:
         title.append(f"  {len(group.prs)} PRs", style="bright_blue")
     if group.issues:
         title.append(f"  {len(group.issues)} issues", style="green")
+        claimed = sum(1 for issue in group.issues if is_claimed(issue))
+        if claimed:
+            title.append(f" ({claimed} claimed)", style="yellow")
     if failures:
         title.append(f"  {failures} failing", style="red")
     return title
@@ -1169,6 +1172,32 @@ def scroll_hint(focused: bool) -> str:
     return "PgUp/PgDn scroll" if focused else "Tab to scroll"
 
 
+# The label `claim_issue.sh` puts on an issue an agent is working (surface-ops,
+# claude-skills). A claimed issue shows a yellow marker and "claimed" instead.
+CLAIM_LABEL = "in progress"
+
+
+def is_claimed(issue: dict) -> bool:
+    return any(
+        (label.get("name") or "").lower() == CLAIM_LABEL for label in issue.get("labels") or []
+    )
+
+
+def issue_labels_cell(issue: dict) -> Text:
+    names = [
+        label.get("name", "")
+        for label in issue.get("labels") or []
+        if (label.get("name") or "").lower() != CLAIM_LABEL
+    ]
+    cell = Text(overflow="ellipsis", no_wrap=True)
+    if is_claimed(issue):
+        cell.append("claimed", style="bold yellow")
+        if names:
+            cell.append(", ")
+    cell.append(", ".join(names), style="magenta")
+    return cell
+
+
 def build_issues_table(
     group: ProjectRuns,
     offset: int = 0,
@@ -1194,11 +1223,10 @@ def build_issues_table(
 
     offset = clamp_offset(offset, len(issues), page_size)
     for issue in issues[offset : offset + page_size]:
-        labels = ", ".join(label.get("name", "") for label in issue.get("labels") or [])
         assignees = ", ".join(a.get("login", "") for a in issue.get("assignees") or [])
         number = issue.get("number")
         table.add_row(
-            Text("●", style="green"),
+            Text("●", style="yellow" if is_claimed(issue) else "green"),
             f"#{number if number is not None else '?'}",
             Text(
                 issue.get("title") or "Untitled issue",
@@ -1206,7 +1234,7 @@ def build_issues_table(
                 overflow="ellipsis",
                 no_wrap=True,
             ),
-            Text(labels, style="magenta", overflow="ellipsis", no_wrap=True),
+            issue_labels_cell(issue),
             *(
                 [Text(assignees or "unassigned", style="dim", overflow="ellipsis", no_wrap=True)]
                 if show_assignee
